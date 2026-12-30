@@ -115,6 +115,12 @@ int kpf_derive(const uint8_t *kernelcache, size_t size, KPFResult *result,
 int kpf_derive_file(const char *path, KPFResult *result, char *error,
                     size_t errorSize);
 
+// Derives only the process/credential offsets from a fileset kernelcache.
+// This path does not require the iOS 27 graphics, ANE, or host-statistics
+// filesets and is used by alternate kernel read/write backends.
+int kpf_derive_process_file(const char *path, KPFResult *result, char *error,
+                            size_t errorSize);
+
 const char *kpf_scratch_kind_name(KPFScratchKind kind);
 
 #ifdef __cplusplus

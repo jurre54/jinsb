@@ -1,6 +1,13 @@
 # jinsb
 
-iOS 27.0 - 27.2.1.
+iOS 15.0 - 27.2.1 on supported devices and builds:
+
+| iOS version | kernel read/write backend |
+|---|---|
+| 15.0 - 26.0.1 | ClearSword (A18 unsupported; writes are 32-byte read/modify/write operations) |
+| 26.1 - 26.x | unsupported |
+| 27.0 - 27.2.1 | Terminus |
+| other versions | unsupported |
 
 <img src="docs/duo_home.jpg" width="320" alt="iPhone Duo home screen with Atria, NetHUD and 2nd">
 
@@ -31,6 +38,11 @@ iOS 27.0 - 27.2.1.
 | NoPageDots | hides the page dots |
 
 A source of your own: `source_template/`.
+
+The kernel backend is selected automatically from the running iOS version.
+ClearSword sources are in [`jinsb/terminus/clearsword`](jinsb/terminus/clearsword/)
+and are based on [TheRealClarity/ClearSword at commit
+`a50244a`](https://github.com/TheRealClarity/ClearSword/commit/a50244a5a7f61fcec91340442e19f057e0ecd138).
 
 ## Build
 

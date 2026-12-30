@@ -2,6 +2,7 @@
 #import <UIKit/UIKit.h>
 #import "Bridge.h"
 #import "Inject.h"
+#import "terminus/krw/krw.h"
 #include <pthread.h>
 
 // ---- loopback hook test: a class of this app plays the part of a SpringBoard class ----
@@ -49,7 +50,34 @@ static void hook_test(void) {
     rl_log(@"[TEST] hooked pass: same object %d, label text \"%@\"", same, lt);
 }
 
+static void krw_backend_selection_test(void) {
+    static const struct {
+        NSInteger major, minor, patch;
+        KRWBackend expected;
+    } cases[] = {
+        {14, 8, 0, KRWBackendUnsupported},
+        {15, 0, 0, KRWBackendClearSword},
+        {26, 0, 1, KRWBackendClearSword},
+        {26, 0, 2, KRWBackendUnsupported},
+        {26, 1, 0, KRWBackendUnsupported},
+        {27, 0, 0, KRWBackendTerminus},
+        {27, 2, 1, KRWBackendTerminus},
+        {27, 2, 2, KRWBackendUnsupported},
+        {28, 0, 0, KRWBackendUnsupported},
+    };
+    unsigned failures = 0;
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; ++i) {
+        NSOperatingSystemVersion version = {
+            cases[i].major, cases[i].minor, cases[i].patch
+        };
+        failures += krw_backend_for_os_version(version) != cases[i].expected;
+    }
+    rl_log(@"[TEST] KRW backend version selection: %s (%u failures)",
+        failures ? "FAIL" : "passed", failures);
+}
+
 void rl_selftest(void) {
+    krw_backend_selection_test();
     if (g_inj_local) { extern int inj_signer_selftest(void); inj_signer_selftest(); hook_test(); }
     @autoreleasepool {
         double t0 = CFAbsoluteTimeGetCurrent(); for (int i = 0; i < 200; i++) rl_c("getpid", 0);

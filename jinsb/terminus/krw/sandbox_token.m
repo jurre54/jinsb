@@ -110,6 +110,16 @@ static int32_t gSelfProcPid;
 
 static BOOL FindSelfProc(SandboxWalk *walk, const KRWProcessLayout *layout,
                          uint64_t slide, uint64_t *procOut) {
+    if (krw_active_backend() == KRWBackendClearSword) {
+        uint64_t proc = krw_current_proc();
+        if (!IsKernelPointer(proc)) {
+            return Fail(walk, @"ClearSword could not locate this process");
+        }
+        *procOut = proc;
+        Log(walk, @"proc 0x%llx (ClearSword thread lookup)", proc);
+        return YES;
+    }
+
     const int32_t self = getpid();
     if (gSelfProc && gSelfProcPid == self) {
         int32_t pid = -1;

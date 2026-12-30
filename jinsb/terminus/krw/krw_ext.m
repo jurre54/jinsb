@@ -1,12 +1,15 @@
 #import "krw_ext.h"
 #import "krw_api_internal.h"
 #import "kpf.h"
+#import "grabkernel.h"
+#import "utils.h"
 
 #import <dlfcn.h>
 #import <mach-o/getsect.h>
 #import <sys/sysctl.h>
 #import <mach/mach.h>
 #import <mach/mach_time.h>
+#import <unistd.h>
 
 @interface KRWContext (ExtBulk)
 - (void)releaseObservedLoadResult:(nullable KRWModelLoadResult *)result;
@@ -185,6 +188,47 @@ static NSString *KernelcachePath(NSString *machine, NSString *build) {
     return [NSFileManager.defaultManager fileExistsAtPath:path] ? path : nil;
 }
 
+static NSString *DownloadKernelcache(NSString *machine, NSString *build) {
+    NSString *board = SysctlText("hw.target");
+    if (!board.length) {
+        gExtError = @"KPF: exact-build kernelcache download needs hw.target";
+        return nil;
+    }
+    NSURL *caches = [NSFileManager.defaultManager
+        URLsForDirectory:NSCachesDirectory inDomains:NSUserDomainMask].firstObject;
+    NSURL *directory = [caches URLByAppendingPathComponent:@"Kernelcaches"
+                                               isDirectory:YES];
+    NSError *directoryError = nil;
+    if (![NSFileManager.defaultManager
+            createDirectoryAtURL:directory
+     withIntermediateDirectories:YES attributes:nil error:&directoryError]) {
+        gExtError = [NSString stringWithFormat:
+            @"KPF: cannot create kernelcache directory: %@",
+            directoryError.localizedDescription ?: @"unknown error"];
+        return nil;
+    }
+    NSURL *url = [directory URLByAppendingPathComponent:
+        [NSString stringWithFormat:@"kernelcache.%@-%@.im4p", machine, build]];
+    NSString *os = [machine.lowercaseString hasPrefix:@"ipad"] ?
+        @"iPadOS" : @"iOS";
+    for (unsigned attempt = 0; attempt < 2; ++attempt) {
+        if (attempt) sleep(2);
+        [NSFileManager.defaultManager removeItemAtURL:url error:nil];
+        if (!grab_kernelcache_for(os, build, machine, board, url.path)) {
+            gExtError = [NSString stringWithFormat:
+                @"KPF: kernelcache download failed: %@",
+                grabkernel_last_error() ?: @"unknown error"];
+            continue;
+        }
+        NSNumber *size = nil;
+        [url getResourceValue:&size forKey:NSURLFileSizeKey error:nil];
+        if (size.unsignedLongLongValue >= (1ULL << 20)) return url.path;
+        [NSFileManager.defaultManager removeItemAtURL:url error:nil];
+        gExtError = @"KPF: downloaded kernelcache is truncated";
+    }
+    return nil;
+}
+
 BOOL krw_process_layout(KRWProcessLayout *layout) {
     static KPFResult result;
     static NSString *resultKey;
@@ -192,10 +236,17 @@ BOOL krw_process_layout(KRWProcessLayout *layout) {
     NSRecursiveLock *lock = KRWAPILock();
     [lock lock];
     @try {
-        NSString *machine = SysctlText("hw.machine") ?: @"";
-        NSString *build = KRWExtKernelBuild(SysctlText("kern.osversion")) ?: @"";
-        NSString *key = [NSString stringWithFormat:@"%@-%@-%zu", machine, build,
-            sizeof(KPFResult)];
+        gExtError = @"";
+        NSString *machine = SysctlText("hw.machine");
+        NSString *build = KRWExtKernelBuild(SysctlText("kern.osversion"));
+        if (!machine.length || !build.length) {
+            gExtError = @"KPF: device model or kernel build is unavailable";
+            return NO;
+        }
+        BOOL clearSword = krw_active_backend() == KRWBackendClearSword;
+        NSString *backendKey = clearSword ? @"clearsword" : @"terminus";
+        NSString *key = [NSString stringWithFormat:@"%@-%@-%@-%zu", machine,
+            build, backendKey, sizeof(KPFResult)];
         if (![key isEqualToString:resultKey]) {
             NSURL *caches = [NSFileManager.defaultManager
                 URLsForDirectory:NSCachesDirectory
@@ -210,17 +261,30 @@ BOOL krw_process_layout(KRWProcessLayout *layout) {
                 memcpy(&result, blob.bytes, sizeof result);
             } else {
                 NSString *path = KernelcachePath(machine, build);
+                if (!path && clearSword) {
+                    path = DownloadKernelcache(machine, build);
+                }
                 if (!path) {
-                    gExtError = @"KPF: the exact-build kernelcache is not on disk";
+                    if (!gExtError.length) {
+                        gExtError = @"KPF: the exact-build kernelcache is not on disk";
+                    }
                     return NO;
                 }
                 char reason[256] = "";
                 KPFResult derived;
                 memset(&derived, 0, sizeof derived);
-                if (kpf_derive_file(path.fileSystemRepresentation, &derived,
-                                    reason, sizeof reason) != 0 &&
-                    !(derived.allproc && derived.procROOffset &&
-                      derived.credLabelOffset)) {
+                int status = clearSword ?
+                    kpf_derive_process_file(path.fileSystemRepresentation,
+                        &derived, reason, sizeof reason) :
+                    kpf_derive_file(path.fileSystemRepresentation, &derived,
+                        reason, sizeof reason);
+                BOOL processLayoutFound = derived.procROOffset &&
+                    derived.procROCredOffset && derived.credLabelOffset &&
+                    derived.labelSandboxOffset;
+                BOOL requiredLayoutFound = clearSword ? processLayoutFound :
+                    derived.allproc && derived.procPidOffset &&
+                    processLayoutFound;
+                if (status != 0 && !requiredLayoutFound) {
                     gExtError = [NSString stringWithFormat:
                         @"KPF: derivation failed: %s", reason];
                     return NO;
@@ -232,7 +296,12 @@ BOOL krw_process_layout(KRWProcessLayout *layout) {
             }
             resultKey = key;
         }
-        if (!result.allproc || !result.procROOffset || !result.credLabelOffset) {
+        BOOL processLayoutFound = result.procROOffset &&
+            result.procROCredOffset && result.credLabelOffset &&
+            result.labelSandboxOffset;
+        if ((clearSword && !processLayoutFound) ||
+            (!clearSword && (!result.allproc || !result.procPidOffset ||
+                              !processLayoutFound))) {
             gExtError = @"KPF: process layout not found in this kernel";
             return NO;
         }
@@ -296,6 +365,10 @@ int krw_kzero64(uint64_t address) {
         if ((address & 7) != 0) {
             return KRWAPISetError(KRWStatusInvalidArgument,
                 @"kzero64 requires an aligned 8-byte address");
+        }
+        if (krw_active_backend() == KRWBackendClearSword) {
+            const uint64_t zero = 0;
+            return krw_kwritebuf(address, &zero, sizeof zero);
         }
         if ([context isStableSocketCarrierActive] ||
             !context->_target.transientZeroWrite) {

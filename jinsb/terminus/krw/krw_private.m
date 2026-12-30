@@ -51,6 +51,9 @@ int krw_kmax64(uint64_t address, uint64_t value) {
     [lock lock];
     @try {
         KRWContext *context = KRWAPIContext();
+        if (krw_active_backend() == KRWBackendClearSword) {
+            return krw_kwritebuf(address, &value, sizeof value);
+        }
         if (!context.primitiveActive) {
             return KRWAPISetError(KRWStatusNotReady, @"kmax64 before krw_init");
         }
@@ -79,6 +82,9 @@ int krw_kwrite64_exact(uint64_t address, uint64_t value) {
     [lock lock];
     @try {
         KRWContext *context = KRWAPIContext();
+        if (krw_active_backend() == KRWBackendClearSword) {
+            return krw_kwritebuf(address, &value, sizeof value);
+        }
         if (!context.primitiveActive) {
             return KRWAPISetError(KRWStatusNotReady,
                                   @"kwrite64_exact before krw_init");

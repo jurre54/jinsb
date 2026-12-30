@@ -1,5 +1,5 @@
-// Kernel.h - the kernel side of the injector: one session of the Neural Engine read/write primitive (terminus/),
-// wrapped in the few calls Inject.m needs.
+// Kernel.h - selects ClearSword or Terminus for the running iOS version and
+// exposes the kernel calls Inject.m needs.
 #import <Foundation/Foundation.h>
 
 // Opens kernel read/write, takes read-write sandbox extensions for the data volume (the call pumps are files in

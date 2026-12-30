@@ -822,6 +822,80 @@ static void kpf_process_layout(KPFContext *c, KPFResult *r) {
     }
 }
 
+static int kpf_parse_process_images(KPFContext *c, KPFResult *r) {
+    if (kpf_parse_image(c, 0, &c->top, NULL, 0)) {
+        return kpf_fail(c, "not a 64-bit Mach-O fileset kernelcache");
+    }
+
+    const uint8_t *p = c->data + 32;
+    const uint8_t *end = p + rd32(c->data + 20);
+    for (uint32_t i = 0; i < rd32(c->data + 16); ++i) {
+        if (p + 8 > end) return kpf_fail(c, "truncated fileset commands");
+        uint32_t cmd = rd32(p), cmdsize = rd32(p + 4);
+        if (cmdsize < 8 || cmdsize > (size_t)(end - p)) {
+            return kpf_fail(c, "malformed fileset command");
+        }
+        if (cmd == KPF_LC_FILESET_ENTRY && cmdsize >= 32) {
+            uint64_t vmaddr = rd64(p + 8), fileoff = rd64(p + 16);
+            uint32_t nameOffset = rd32(p + 24);
+            if (nameOffset < cmdsize &&
+                memchr(p + nameOffset, 0, cmdsize - nameOffset)) {
+                const char *name = (const char *)p + nameOffset;
+                KPFImage *target = NULL;
+                char *uuid = NULL;
+                if (!strcmp(name, "com.apple.kernel")) {
+                    target = &c->kernel;
+                    uuid = r->kernelUUID;
+                } else if (!strcmp(name, "com.apple.security.sandbox")) {
+                    target = &c->sandbox;
+                }
+                if (target) {
+                    if (kpf_parse_image(c, fileoff, target, uuid,
+                                        sizeof r->kernelUUID)) {
+                        return kpf_fail(c, "malformed fileset entry %s", name);
+                    }
+                    target->vmaddr = vmaddr;
+                }
+            }
+        }
+        p += cmdsize;
+    }
+    if (!c->kernel.present) {
+        return kpf_fail(c, "no com.apple.kernel entry");
+    }
+    if (!c->sandbox.present) {
+        return kpf_fail(c, "no com.apple.security.sandbox entry");
+    }
+    return 0;
+}
+
+static int kpf_derive_process(const uint8_t *kernelcache, size_t size,
+                              KPFResult *result, char *error,
+                              size_t errorSize) {
+    KPFContext context = {0};
+    KPFContext *c = &context;
+    c->data = kernelcache;
+    c->size = size;
+    c->error = error;
+    c->errorSize = errorSize;
+    if (error && errorSize) error[0] = 0;
+    memset(result, 0, sizeof *result);
+    if (!kernelcache || size < 0x1000) {
+        return kpf_fail(c, "kernelcache too small");
+    }
+    if (kpf_parse_process_images(c, result)) return -1;
+
+    const KPFSegment *text = kpf_segment(&c->kernel, "__TEXT");
+    if (!text) return kpf_fail(c, "kernel __TEXT segment missing");
+    result->staticKernelBase = text->vmaddr;
+    kpf_process_layout(c, result);
+    if (!result->procROOffset || !result->procROCredOffset ||
+        !result->credLabelOffset || !result->labelSandboxOffset) {
+        return kpf_fail(c, "process or sandbox offsets not found");
+    }
+    return 0;
+}
+
 // ---------------------------------------------------------------------------
 // host_statistics64 cache table
 
@@ -1091,6 +1165,51 @@ int kpf_derive_file(const char *path, KPFResult *result, char *error,
             status = -1;
         } else {
             status = kpf_derive(decoded, length, result, error, errorSize);
+        }
+        if (decoded != MAP_FAILED) munmap(decoded, capacity);
+    }
+    munmap(raw, rawSize);
+    return status;
+}
+
+int kpf_derive_process_file(const char *path, KPFResult *result, char *error,
+                            size_t errorSize) {
+    if (error && errorSize) error[0] = 0;
+    int fd = open(path, O_RDONLY);
+    struct stat st;
+    if (fd < 0 || fstat(fd, &st) || st.st_size < 0x1000) {
+        if (fd >= 0) close(fd);
+        if (error) snprintf(error, errorSize, "cannot open kernelcache");
+        return -1;
+    }
+    size_t rawSize = (size_t)st.st_size;
+    uint8_t *raw = mmap(NULL, rawSize, PROT_READ, MAP_PRIVATE, fd, 0);
+    close(fd);
+    if (raw == MAP_FAILED) {
+        if (error) snprintf(error, errorSize, "cannot map kernelcache");
+        return -1;
+    }
+    int status;
+    if (rd32(raw) == KPF_MH_MAGIC_64) {
+        status = kpf_derive_process(raw, rawSize, result, error, errorSize);
+    } else {
+        size_t offset = 0;
+        for (size_t i = 0; i + 4 < rawSize && i < 4096; ++i) {
+            if (!memcmp(raw + i, "bvx", 3)) { offset = i; break; }
+        }
+        size_t capacity = 512u << 20;
+        uint8_t *decoded = offset ? mmap(NULL, capacity,
+            PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0) : MAP_FAILED;
+        size_t length = decoded == MAP_FAILED ? 0 : compression_decode_buffer(
+            decoded, capacity, raw + offset, rawSize - offset, NULL,
+            COMPRESSION_LZFSE);
+        if (!length) {
+            if (error) snprintf(error, errorSize,
+                "kernelcache is not a Mach-O or LZFSE IM4P");
+            status = -1;
+        } else {
+            status = kpf_derive_process(decoded, length, result, error,
+                                        errorSize);
         }
         if (decoded != MAP_FAILED) munmap(decoded, capacity);
     }
