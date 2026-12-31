@@ -23,6 +23,8 @@ typedef struct {
 /// the patchfinder did not find the layout; krw_ext_last_error() says why.
 FOUNDATION_EXPORT BOOL krw_process_layout(KRWProcessLayout *layout);
 FOUNDATION_EXPORT NSString *krw_ext_last_error(void);
+FOUNDATION_EXPORT BOOL krw_memory_tagging_enabled(BOOL *enabled,
+                                                  NSString **message);
 
 /// Sets exactly eight bytes to zero. On the ANE carrier this is the zero
 /// model alone, which touches nothing but the target (the unsigned-max model

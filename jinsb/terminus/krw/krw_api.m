@@ -84,7 +84,7 @@ NSRecursiveLock *KRWAPILock(void) {
     return lock;
 }
 
-static void KRWAPILog(NSString *message) {
+void KRWAPILog(NSString *message) {
     if (gLogger) gLogger(message ?: @"");
 }
 

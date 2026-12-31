@@ -6,6 +6,7 @@ NS_ASSUME_NONNULL_BEGIN
 // session. Call KRWAPILock before reading the context or invoking an operation.
 NSRecursiveLock *KRWAPILock(void);
 KRWContext *_Nullable KRWAPIContext(void);
+void KRWAPILog(NSString *message);
 int KRWAPISetError(KRWStatus status, NSString *message);
 void KRWAPIClearError(void);
 int KRWAPIValidateBuffer(uint64_t address,

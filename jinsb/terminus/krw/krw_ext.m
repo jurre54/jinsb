@@ -9,6 +9,9 @@
 #import <sys/sysctl.h>
 #import <mach/mach.h>
 #import <mach/mach_time.h>
+#import <errno.h>
+#import <mach/machine.h>
+#import <string.h>
 #import <unistd.h>
 
 @interface KRWContext (ExtBulk)
@@ -366,6 +369,61 @@ BOOL krw_ext_clean_exact_write(void) {
     }
 }
 
+BOOL krw_memory_tagging_enabled(BOOL *enabled, NSString **message) {
+    if (message) *message = nil;
+    if (!enabled) {
+        if (message) *message = @"memory-tagging result pointer is null";
+        return NO;
+    }
+
+    int value = 0;
+    size_t size = sizeof value;
+    if (sysctlbyname("hw.optional.arm.FEAT_MTE", &value, &size, NULL, 0) == 0) {
+        if (size != sizeof value) {
+            if (message) *message = [NSString stringWithFormat:
+                @"unexpected hw.optional.arm.FEAT_MTE value size: %lu", size];
+            return NO;
+        }
+        *enabled = value != 0;
+        return YES;
+    }
+
+    int error = errno;
+    if (error != ENOENT) {
+        if (message) *message = [NSString stringWithFormat:
+            @"hw.optional.arm.FEAT_MTE query failed: errno %d (%s)",
+            error, strerror(error)];
+        return NO;
+    }
+
+    uint32_t cpuFamily = 0;
+    size = sizeof cpuFamily;
+    char machine[64] = {0};
+    size_t machineSize = sizeof machine - 1;
+    if (sysctlbyname("hw.cpufamily", &cpuFamily, &size, NULL, 0) != 0 ||
+        size != sizeof cpuFamily ||
+        sysctlbyname("hw.machine", machine, &machineSize, NULL, 0) != 0) {
+        if (message) *message =
+            @"MTE sysctl is absent and device identity could not be verified";
+        return NO;
+    }
+
+    if (cpuFamily != CPUFAMILY_ARM_FIRESTORM_ICESTORM ||
+        strncmp(machine, "iPhone13,", 9) != 0) {
+        NSString *machineName =
+            [NSString stringWithUTF8String:machine] ?: @"unknown";
+        if (message) *message = [NSString stringWithFormat:
+            @"MTE sysctl is absent on unverified device %@ (CPU family %#x)",
+            machineName, cpuFamily];
+        return NO;
+    }
+
+    *enabled = NO;
+    if (message) *message =
+        @"MTE sysctl is absent; verified A14 iPhone has no MTE, using buffer writes";
+    return YES;
+}
+
 int krw_kzero64(uint64_t address) {
     NSRecursiveLock *lock = KRWAPILock();
     [lock lock];
@@ -379,13 +437,13 @@ int krw_kzero64(uint64_t address) {
                 return KRWAPISetError(KRWStatusInvalidArgument,
                     @"kzero64 requires an aligned 8-byte address");
             }
-            int tagging = 0;
-            size_t size = sizeof tagging;
-            if (sysctlbyname("hw.optional.arm.FEAT_MTE", &tagging, &size,
-                             NULL, 0) != 0 || size != sizeof tagging) {
+            BOOL tagging = NO;
+            NSString *mteMessage = nil;
+            if (!krw_memory_tagging_enabled(&tagging, &mteMessage)) {
                 return KRWAPISetError(KRWStatusPrimitiveFailed,
-                    @"could not determine memory-tagging support for ClearSword zero write");
+                    mteMessage ?: @"could not determine memory-tagging support");
             }
+            if (mteMessage) KRWAPILog(mteMessage);
             if (tagging) {
                 return KRWAPISetError(KRWStatusPrimitiveFailed,
                     @"ClearSword has no MTE-safe zero-write carrier");

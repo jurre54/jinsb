@@ -236,15 +236,14 @@ static BOOL FindExtension(SandboxWalk *walk, uint64_t set, const char *path,
 }
 
 static BOOL WriteLengthZero(SandboxWalk *walk, uint64_t address) {
-    int tagging = 0;
-    size_t size = sizeof tagging;
-    if (sysctlbyname("hw.optional.arm.FEAT_MTE", &tagging, &size, NULL, 0) != 0) {
-        return Fail(walk, @"could not read memory-tagging support: errno %d",
-                    errno);
+    BOOL tagging = NO;
+    NSString *mteMessage = nil;
+    if (!krw_memory_tagging_enabled(&tagging, &mteMessage)) {
+        return Fail(walk, @"%@", mteMessage ?: @"could not determine MTE support");
     }
-    if (size != sizeof tagging) {
-        return Fail(walk, @"unexpected memory-tagging value size: %lu", size);
-    }
+    if (mteMessage) Log(walk, @"%@", mteMessage);
+    Log(walk, @"extension length zero write: %@",
+        tagging ? @"MTE-safe carrier" : @"buffer writer");
 
     int status = KRWStatusOK;
     if (tagging) {
