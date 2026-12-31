@@ -6,6 +6,10 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
+// The supported Terminus kernel profile returns 104 words. Do not derive this
+// from the SDK's vm_statistics64 declaration, which can describe another OS.
+#define KRW_HOST_VM_INFO64_COUNT 0x68U
+
 @class KRWContext;
 
 // The selected pair implements the complete public byte-range primitive. The
