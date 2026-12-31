@@ -5,6 +5,11 @@ tools/make_source.py source --inline jinsb/default_source.json >/dev/null || exi
 
 mkdir -p build
 
+# Preserve the full Xcode output for CI diagnostics and propagate xcodebuild
+# failures through the formatter pipeline.
+set -o pipefail
+xcodebuild_log="$PWD/build/xcodebuild.log"
+
 xcodebuild \
   -project jinsb.xcodeproj \
   -scheme jinsb \
@@ -16,7 +21,7 @@ xcodebuild \
   CODE_SIGN_IDENTITY="" \
   CODE_SIGN_ENTITLEMENTS="Config/jinsb.entitlements" \
   archive \
-  -archivePath "$PWD/build/jinsb.xcarchive" 2>&1 | xcpretty
+  -archivePath "$PWD/build/jinsb.xcarchive" 2>&1 | tee "$xcodebuild_log" | xcpretty
 
 APP_PATH="$PWD/build/jinsb.xcarchive/Products/Applications/jinsb.app"
 if [ ! -d "$APP_PATH" ]; then
