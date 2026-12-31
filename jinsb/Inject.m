@@ -699,6 +699,9 @@ static int bootstrap_main(void) {
             memcpy(snap[i], w, WIN); }
     }
     if (!X && g_live && usable[0]) { X = ths[0]; X_tro = tros[0]; L(@"[INJ] no thread moved; taking the main thread"); }
+    if (!X && !g_target) {
+        CHECK(0, "no SpringBoard worker ran during the scan; refusing to arm an idle thread");
+    }
     if (!X) for (int i = 1; i < nth && !X; i++) if (usable[i] == 2) { X = ths[i]; X_tro = tros[i]; L(@"[INJ] no thread moved; taking an idle one"); }
     CHECK(X, "no usable SpringBoard thread right now - try again");
     g_X = X; STEP("signer ready; borrowing SpringBoard thread 0x%llx", X);
@@ -733,8 +736,15 @@ static int bootstrap_main(void) {
     }
     if (g_target && !g_live) { STEP("target threads armed: the next return to user mode raises an exception to this app; no kernel access is needed from here on"); return 2; }
     int got = 0; for (int i = 0; i < 30 && !got; i++) got = !exc_recv(g_E1, &g_cur, sizeof g_cur, 3000);
-    if (!got && g_target) { uint8_t d[WIN]; if (!kr(X + O->i_th_excinfo - 0x20, d, WIN)) { const uint8_t *dm = d + 0x20 + (O->i_th_mutex - O->i_th_excinfo);
-        L(@"[INJ] after 90 s: exc info %016llx %016llx, AST word 0x%x, mutex 0x%x 0x%x", *(uint64_t *)(d + 0x20), *(uint64_t *)(d + 0x28), *(uint32_t *)(dm - 4), *(uint32_t *)dm, *(uint32_t *)(dm + 4)); } }
+    if (!got) {
+        uint64_t guard = 0, lock_state = 0; uint32_t ast = 0, options = 0;
+        int guard_error = kr(X + O->i_th_excinfo, &guard, sizeof(guard));
+        int ast_error = kr(X + O->i_th_mutex - 4, &ast, sizeof(ast));
+        int options_error = kr(X + O->i_th_options, &options, sizeof(options));
+        int lock_error = kr(X + O->i_th_mutex + 8, &lock_state, sizeof(lock_state));
+        L(@"[INJ] after 90 s thread 0x%llx: guard %d/0x%llx AST %d/0x%x options %d/0x%x lock %d/0x%llx",
+          X, guard_error, guard, ast_error, ast, options_error, options, lock_error, lock_state);
+    }
     CHECK(got, "no exception from SpringBoard within 90 s");
     CHECK(g_cur.exc == EXC_GUARD && ((uint64_t)g_cur.code[0] >> 61) == 7, "unexpected first exception %d %llx", g_cur.exc, g_cur.code[0]);
     if (g_target && (int)(g_cur.st.flags & 1) != g_nopac) { g_orig = g_cur.st; int e = slow_reply(&g_orig);
