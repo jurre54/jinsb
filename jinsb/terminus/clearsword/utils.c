@@ -1,4 +1,4 @@
-#include "utils.h"
+#include "clearsword_utils.h"
 
 #include <fcntl.h>
 #include <stdio.h>

@@ -12,7 +12,7 @@
 #include "phys_oob.h"
 #include "socket.h"
 #include "surface.h"
-#include "utils.h"
+#include "clearsword_utils.h"
 
 offsets_t g_offsets;
 pe_context_t g_ctx;

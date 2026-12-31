@@ -1,5 +1,5 @@
-#ifndef utils_h
-#define utils_h
+#ifndef CLEARSWORD_UTILS_H
+#define CLEARSWORD_UTILS_H
 
 #include "common.h"
 
@@ -10,4 +10,4 @@ void init_target_file(void);
 void mem_clear_cache(void* ptr, uint64_t size);
 int offsets_init(void);
 
-#endif /* utils_h */
+#endif /* CLEARSWORD_UTILS_H */

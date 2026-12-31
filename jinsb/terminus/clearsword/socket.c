@@ -12,7 +12,7 @@
 
 #include "krw.h"
 #include "phys_oob.h"
-#include "utils.h"
+#include "clearsword_utils.h"
 
 void krw_sockets_leak_forever(void) {
     /*
