@@ -653,14 +653,14 @@ static int bootstrap_main(void) {
     CHECK(mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &g_E1) == 0 && mach_port_insert_right(mach_task_self(), g_E1, g_E1, MACH_MSG_TYPE_MAKE_SEND) == 0, "port");
     CHECK(mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &g_inj_excport) == 0 && mach_port_insert_right(mach_task_self(), g_inj_excport, g_inj_excport, MACH_MSG_TYPE_MAKE_SEND) == 0, "port");
 
-    // A SpringBoard thread to borrow: regular thread (not the main one), nothing pending, clean mutex (from the windows
-    // read above). Its first 0x80..0x100 bytes (scheduler state) are sampled until one of the usable threads has moved.
+    // A clean SpringBoard thread to borrow, with nothing pending and a clean mutex (from the windows read above).
+    // Its first 0x80..0x100 bytes (scheduler state) are sampled; the main thread is only borrowed if it moves.
     uint64_t X = 0, X_tro = 0; static uint8_t snap[8][WIN]; int usable[8] = {0}, nus = 0;
     // target mode: the target sleeps in the background (suspended: AST_APC, 0x20, is pending on its threads) and the main
     // thread is the one sure to run when the app is opened again
     const uint32_t apc = g_target ? 0x60 : 0;        // seen on every sleeping thread of a suspended app: 0x60
     const uint32_t mutex_context = g_lara_ios18_1 ? 0x20 : 0;
-    for (int i = g_target ? 0 : 1; i < nth; i++) {
+    for (int i = 0; i < nth; i++) {
         const uint8_t *m = tw[i] + (O->i_th_mutex - LO), *info = tw[i] + 0x20;
         static const uint8_t z[24];
         int info_clear = g_lara_ios18_1 ? !*(uint64_t *)info : !memcmp(info, z, 24);
@@ -689,16 +689,20 @@ static int bootstrap_main(void) {
             if (score > best) { best = score; X = ths[i]; X_tro = tros[i]; }
             if (score && g_ncand < 7) { g_candX[g_ncand] = ths[i]; g_candT[g_ncand++] = tros[i]; } }
         CHECK(X, "no thread of the target can take the single AST write right now - close and reopen the target, then try again"); }
-    const int s0 = g_live ? 0 : 1;
+    const int s0 = (!g_target || g_live) ? 0 : 1;
     for (int i = s0; i < nth && !X && (!g_target || g_live); i++) if (usable[i] && kr(ths[i] + 0x80, snap[i], WIN)) return -1;
     const int scan_rounds = g_target ? 25 : 60;
     for (int round = 0; round < scan_rounds && !X; round++) {
         if (!g_target && round == 25) {
-            L(@"[INJ] SpringBoard workers are idle; swipe down from the top-right to open Control Center, and keep this app open");
+            L(@"[INJ] SpringBoard threads are idle; swipe down from the top-right to open Control Center, and keep this app open");
         }
         usleep(700000); int pick = 0;
         for (int i = s0; i < nth; i++) { if (!usable[i]) continue; if (kr(ths[i] + 0x80, w, WIN)) return -1;
-            if (memcmp(w, snap[i], 0x80) && usable[i] > pick) { pick = usable[i]; X = ths[i]; X_tro = tros[i]; if (g_live) L(@"[INJ] target thread %d moved", i); }
+            if (memcmp(w, snap[i], 0x80) && usable[i] > pick) {
+                pick = usable[i]; X = ths[i]; X_tro = tros[i];
+                if (g_target) L(@"[INJ] target thread %d moved", i);
+                else L(@"[INJ] SpringBoard thread %d moved%s", i, i == 0 ? " (main)" : "");
+            }
             memcpy(snap[i], w, WIN); }
     }
     if (!X && g_live && usable[0]) { X = ths[0]; X_tro = tros[0]; L(@"[INJ] no thread moved; taking the main thread"); }
