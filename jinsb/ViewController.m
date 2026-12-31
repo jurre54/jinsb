@@ -1,6 +1,8 @@
 //  ViewController.m - the "Log" tab: a log view and two actions. (The tweaks and their settings: PrefsUI.m.)
 //  Launch arguments for unattended runs: "inject", "ktest" (kernel read/write self test), "respring".
 #include <stdatomic.h>
+#include <errno.h>
+#include <string.h>
 #import "ViewController.h"
 #import "Prefs.h"
 
@@ -14,18 +16,49 @@ extern int g_inj_local; extern int inject_local(void); extern int g_inj_ready; e
 static void inject_hook(void) { int r = inject_bootstrap(); app_log(r == 2 ? "[INJ] RESULT: target threads armed" : r ? "[INJ] RESULT: bootstrap failed" : "[INJ] RESULT: SpringBoard call channel ready"); }
 
 NSString *const AppLogDidChange = @"AppLogDidChange";
-static NSMutableString *gLog; static FILE *gLogFile;
+static NSMutableString *gLog; static FILE *gLogFile; static NSString *gLogFileError;
 static NSString *Docs(void) { return NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject; }
 void app_log(const char *line) {
-    static dispatch_once_t once; dispatch_once(&once, ^{ gLog = [NSMutableString string]; gLogFile = fopen([Docs() stringByAppendingPathComponent:@"jinsb_log.txt"].fileSystemRepresentation, "a"); });
-    // lines of the injection are forced to disk: after a kernel panic they are the only record of how far it got
+    static dispatch_once_t once; dispatch_once(&once, ^{
+        gLog = [NSMutableString string];
+        NSString *path = [Docs() stringByAppendingPathComponent:@"jinsb_log.txt"];
+        gLogFile = fopen(path.fileSystemRepresentation, "a");
+        if (!gLogFile) {
+            int error = errno;
+            gLogFileError = [NSString stringWithFormat:
+                @"[LOG] cannot open %@: %s (%d)",
+                path, strerror(error), error];
+            NSLog(@"[jinsb] %@", gLogFileError);
+        }
+    });
+    // Critical kernel and exploit checkpoints are synced for panic diagnostics.
     if (gLogFile) {         // the time, once a minute, on a line of its own
         time_t now = time(NULL); static _Atomic long last; long m = now / 60;
         if (atomic_exchange(&last, m) != m) { struct tm tm; localtime_r(&now, &tm); char t[48]; strftime(t, sizeof t, "[TIME] %Y-%m-%d %H:%M", &tm); fprintf(gLogFile, "%s\n", t); } }
-    if (gLogFile) { fprintf(gLogFile, "%s\n", line); fflush(gLogFile); if (!strncmp(line, "[INJ]", 5) || !strncmp(line, "[HOOK]", 6) || !strncmp(line, "[K]", 3) || !strncmp(line, "===", 3)) fcntl(fileno(gLogFile), F_FULLFSYNC); }
+    if (gLogFile) {
+        fprintf(gLogFile, "%s\n", line);
+        fflush(gLogFile);
+        BOOL durable = !strncmp(line, "[INJ]", 5) ||
+            !strncmp(line, "[HOOK]", 6) || !strncmp(line, "[K]", 3) ||
+            !strncmp(line, "===", 3) ||
+            !strncmp(line, "[CS] ERROR:", 11) ||
+            strstr(line, "[CS] socket_ports_count:") ||
+            strstr(line, "[CS] start_pcb_id:") ||
+            strstr(line, "[CS] end_pcb_id:") ||
+            strstr(line, "[CS] looking in search mapping:") ||
+            strstr(line, "[CS] kernel_base:") ||
+            strstr(line, "[CS] kernel_slide:");
+        if (durable) fcntl(fileno(gLogFile), F_FULLFSYNC);
+    }
     NSLog(@"[jinsb] %s", line);
     NSString *s = [NSString stringWithUTF8String:line] ?: @"(non-utf8 line)";
-    @synchronized (gLog) { [gLog appendFormat:@"%@\n", s]; }
+    @synchronized (gLog) {
+        if (gLogFileError) {
+            [gLog appendFormat:@"%@\n", gLogFileError];
+            gLogFileError = nil;
+        }
+        [gLog appendFormat:@"%@\n", s];
+    }
     dispatch_async(dispatch_get_main_queue(), ^{ [NSNotificationCenter.defaultCenter postNotificationName:AppLogDidChange object:nil]; });
 }
 NSString *app_log_text(void) { if (!gLog) return @""; @synchronized (gLog) { return [gLog copy]; } }
