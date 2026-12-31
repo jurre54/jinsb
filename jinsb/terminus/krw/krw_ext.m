@@ -239,6 +239,12 @@ BOOL krw_process_layout(KRWProcessLayout *layout) {
         gExtError = @"";
         NSString *machine = SysctlText("hw.machine");
         NSString *build = KRWExtKernelBuild(SysctlText("kern.osversion"));
+        NSOperatingSystemVersion osVersion =
+            NSProcessInfo.processInfo.operatingSystemVersion;
+        // XNU 11215 puts p_ucred at +0x20; KPF can mistake the adjacent
+        // syscall_filter_mask pointer at +0x28 for it.
+        BOOL usesXNU11215ProcROLayout = osVersion.majorVersion == 18 &&
+            osVersion.minorVersion <= 3;
         if (!machine.length || !build.length) {
             gExtError = @"KPF: device model or kernel build is unavailable";
             return NO;
@@ -278,6 +284,9 @@ BOOL krw_process_layout(KRWProcessLayout *layout) {
                         &derived, reason, sizeof reason) :
                     kpf_derive_file(path.fileSystemRepresentation, &derived,
                         reason, sizeof reason);
+                if (usesXNU11215ProcROLayout) {
+                    derived.procROCredOffset = 0x20;
+                }
                 BOOL processLayoutFound = derived.procROOffset &&
                     derived.procROCredOffset && derived.credLabelOffset &&
                     derived.labelSandboxOffset;
@@ -295,6 +304,9 @@ BOOL krw_process_layout(KRWProcessLayout *layout) {
                     writeToURL:cacheURL atomically:YES];
             }
             resultKey = key;
+        }
+        if (usesXNU11215ProcROLayout) {
+            result.procROCredOffset = 0x20;
         }
         BOOL processLayoutFound = result.procROOffset &&
             result.procROCredOffset && result.credLabelOffset &&

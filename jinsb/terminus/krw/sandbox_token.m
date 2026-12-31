@@ -288,6 +288,9 @@ NSDictionary<NSString *, NSString *> *krw_sandbox_issue_tokens(
         if (failure) *failure = walk->failure;
         return nil;
     }
+    Log(walk, @"process layout offsets: proc_ro=%#x p_ucred=%#x cr_label=%#x sandbox=%#x",
+        layout.procROOffset, layout.procROCredOffset, layout.credLabelOffset,
+        layout.labelSandboxOffset);
 
     // 1. An ordinary extension for a directory this process already owns.
     char resolved[PATH_MAX];

@@ -6,17 +6,26 @@ static bool is_kernel_pointer(uint64_t address) {
     return (address >> 48) == 0xffff;
 }
 
+static uint64_t strip_kernel_pointer(uint64_t pointer) {
+    register uint64_t address __asm__("x0") = pointer;
+    __asm__(".long 0xdac147e0" : "+r"(address)); // XPACD
+    return address;
+}
+
 static bool read_kernel_pointer(uint64_t base, uint64_t offset,
                                 const char* field, uint64_t* value) {
+    base = strip_kernel_pointer(base);
     if (!is_kernel_pointer(base) || base > UINT64_MAX - offset ||
         !is_kernel_pointer(base + offset)) {
         LOG_ERR("invalid base for %s: %#llx", field, base);
         return false;
     }
 
-    *value = early_kread64(base + offset);
+    uint64_t raw_value = early_kread64(base + offset);
+    *value = strip_kernel_pointer(raw_value);
     if (!is_kernel_pointer(*value)) {
-        LOG_ERR("invalid %s pointer: %#llx", field, *value);
+        LOG_ERR("invalid %s pointer: raw %#llx, stripped %#llx", field,
+                raw_value, *value);
         return false;
     }
     return true;
