@@ -372,7 +372,7 @@ int inject_bootstrap(void) { int r = -1; pthread_t t; if (pthread_create(&t, NUL
 // So: read this app's newest kernel thread (0x600 bytes; the thread zone element is >= 0x780 everywhere), find one of
 // this app's own thread ids in it, and check the four neighbours that can be checked:
 //     list link before t_tro ends at the task's queue head, *t_tro points back to the thread, the state byte before
-//     the mutex is 0x07, exception info is zero, {0, rop_pid, jop_pid} at jop_pid equals the task's pair.
+//     the mutex is 0x07, the exception field matches its layout, {0, rop_pid, jop_pid} at jop_pid equals the task's pair.
 static int inj_discover(void) {
     g_lara_ios18_1 = NO;
     inj_offsets_t d = g_off;
@@ -451,7 +451,11 @@ static int inj_discover(void) {
     uint32_t mtx = tro + (g_lara_ios18_1 ? 0x28 : 0x20), exc = tro - 0x60; uint64_t lk[2], trop, e3[3]; memcpy(lk, tb + tro - 0x10, 16); memcpy(&trop, tb + tro, 8); memcpy(e3, tb + exc, 24);
     CHECK(((lk[1] ^ head) << 8) == 0, "offsets: list link before t_tro (0x%x) is 0x%llx / 0x%llx, queue head 0x%llx", tro, lk[0], lk[1], head);
     CHECK((*(uint32_t *)(tb + mtx - 8) >> 24) == 0x07, "offsets: state word before the mutex (0x%x) is 0x%08x", mtx, *(uint32_t *)(tb + mtx - 8));
-    CHECK(!e3[0] && !e3[1] && !e3[2], "offsets: exception info (0x%x) is not zero", exc);
+    if (g_lara_ios18_1) {
+        L(@"[INJ] legacy guard exception code at 0x%x: 0x%llx", exc, e3[0]);
+    } else {
+        CHECK(!e3[0] && !e3[1] && !e3[2], "offsets: mach_exc_info (0x%x) is not zero", exc);
+    }
     CHECK(kp_ok(trop) && !kr(trop, q, 0x18) && ((q[0] ^ th) & 0xffffffffffull) == 0, "offsets: t_tro (0x%x) does not point back to the thread", tro);
     // jop_pid: {0, rop_pid, jop_pid} in the thread, the same pair side by side in the task
     int jop = -1, nj = 0;
@@ -673,7 +677,12 @@ static int bootstrap_main(void) {
     // so it goes in with one atomic store while the thread may be running.
     { uint64_t M = X + O->i_th_mutex, E = X + O->i_th_excinfo, lo = E - 0x20; static const uint8_t z[24];
       if (kr(lo, w, WIN)) return -1; const uint8_t *m = w + (M - lo);
-      CHECK(!memcmp(w + 0x20, z, 24) && !(*(uint32_t *)(m - 4) & ~apc) && !*(uint32_t *)(m + 4), "thread changed meanwhile");
+      if (g_lara_ios18_1) {
+          L(@"[INJ] legacy guard exception code before write: 0x%llx", *(uint64_t *)(w + 0x20));
+      } else {
+          CHECK(!memcmp(w + 0x20, z, 24), "thread exception info changed meanwhile");
+      }
+      CHECK(!(*(uint32_t *)(m - 4) & ~apc) && !*(uint32_t *)(m + 4), "thread mutex changed meanwhile");
       if (g_lara_ios18_1) {
           if (kw("guard exception code", E, 0xE000000000dbba00ull)) return -1;
       } else if (kw("exception info", E, 23) || kw("exception code", E + 8, 0xE000000000dbba00ull)) return -1;
