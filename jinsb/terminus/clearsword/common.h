@@ -63,6 +63,7 @@ typedef struct offsets {
     uint64_t proc_ro_task;
     uint64_t task_map;
     uint64_t map_pmap;
+    uint64_t kernel_pointer_sign_mask;
 } offsets_t;
 extern offsets_t g_offsets;
 

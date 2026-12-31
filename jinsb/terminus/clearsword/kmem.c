@@ -6,10 +6,17 @@ static bool is_kernel_pointer(uint64_t address) {
     return (address >> 48) == 0xffff;
 }
 
-static uint64_t strip_kernel_pointer(uint64_t pointer) {
+uint64_t clearsword_normalize_kernel_pointer(uint64_t pointer) {
     register uint64_t address __asm__("x0") = pointer;
     __asm__(".long 0xdac147e0" : "+r"(address)); // XPACD
+    if ((address >> 32) > 0xffff) {
+        address |= g_ctx.offsets.kernel_pointer_sign_mask;
+    }
     return address;
+}
+
+static uint64_t strip_kernel_pointer(uint64_t pointer) {
+    return clearsword_normalize_kernel_pointer(pointer);
 }
 
 static bool read_kernel_pointer(uint64_t base, uint64_t offset,

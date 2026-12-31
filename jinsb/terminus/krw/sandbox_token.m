@@ -1,4 +1,5 @@
 #import "sandbox_token.h"
+#import "../clearsword/poc.h"
 
 #import <dirent.h>
 #import <errno.h>
@@ -66,6 +67,9 @@ static BOOL Fail(SandboxWalk *walk, NSString *format, ...) {
 
 // Use the CPU's address-width/tag configuration, not a fixed PAC bit mask.
 static uint64_t Strip(uint64_t pointer) {
+    if (krw_active_backend() == KRWBackendClearSword) {
+        return clearsword_normalize_kernel_pointer(pointer);
+    }
     register uint64_t address __asm__("x0") = pointer;
     __asm__(".long 0xdac147e0" : "+r"(address)); // XPACD X0, also in arm64 builds.
     return address;

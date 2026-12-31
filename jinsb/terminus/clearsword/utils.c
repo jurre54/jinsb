@@ -77,6 +77,56 @@ static int ios18_1_to_18_3_thread_t_ro_offset(uint64_t* offset) {
     return 0;
 }
 
+static int init_kernel_pointer_sign_mask(void) {
+    uint32_t cpu_family = 0;
+    size_t cpu_family_size = sizeof(cpu_family);
+    if (sysctlbyname("hw.cpufamily", &cpu_family, &cpu_family_size, NULL, 0) != 0 ||
+        cpu_family_size != sizeof(cpu_family)) {
+        LOG_ERR("could not determine CPU family for kernel pointer decoding");
+        return -1;
+    }
+
+    bool wide_kernel_va =
+        cpu_family == CPUFAMILY_ARM_EVEREST_SAWTOOTH ||
+        cpu_family == CPUFAMILY_ARM_COLL ||
+        cpu_family == CPUFAMILY_ARM_IBIZA ||
+        cpu_family == CPUFAMILY_ARM_TUPAI ||
+        cpu_family == CPUFAMILY_ARM_TAHITI ||
+        cpu_family == CPUFAMILY_ARM_DONAN;
+
+    if (!wide_kernel_va &&
+        (cpu_family == CPUFAMILY_ARM_FIRESTORM_ICESTORM ||
+         cpu_family == CPUFAMILY_ARM_BLIZZARD_AVALANCHE)) {
+        char machine[64] = {};
+        size_t machine_size = sizeof(machine);
+        int generation = 0, model = 0;
+        if (sysctlbyname("hw.machine", machine, &machine_size, NULL, 0) != 0) {
+            LOG_ERR("could not read hw.machine for kernel pointer decoding");
+            return -1;
+        }
+        if (strncmp(machine, "iPad", 4) == 0) {
+            if (sscanf(machine, "iPad%d,%d", &generation, &model) != 2) {
+                LOG_ERR("could not distinguish iPad kernel pointer layout");
+                return -1;
+            }
+            if (cpu_family == CPUFAMILY_ARM_FIRESTORM_ICESTORM) {
+                wide_kernel_va = generation == 13 &&
+                    ((model >= 4 && model <= 11) || model == 16 || model == 17);
+            } else {
+                wide_kernel_va = generation == 14 &&
+                    ((model >= 3 && model <= 6) || model == 8 || model == 9);
+            }
+        }
+    }
+
+    g_offsets.kernel_pointer_sign_mask = wide_kernel_va
+        ? 0xffff800000000000ULL
+        : 0xffffff8000000000ULL;
+    LOG("kernel pointer sign mask: %#llx",
+        g_offsets.kernel_pointer_sign_mask);
+    return 0;
+}
+
 // thanks wh1te4ver for offsets
 int offsets_init(void) {
     char version[32] = {};
@@ -85,6 +135,8 @@ int offsets_init(void) {
 
     sscanf(version, "%d.%d", &g_offsets.ios_major_version, &g_offsets.ios_minor_version);
     LOG("Running on iOS %s", version);
+
+    if (init_kernel_pointer_sign_mask() != 0) return -1;
 
     // same for all
     g_offsets.inpcb_inp_socket = 0x40;
