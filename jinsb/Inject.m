@@ -280,8 +280,17 @@ static int swap_ports(uint64_t tro, uint32_t mask, mach_port_t port, uint32_t be
     if (!blocked) {     // undo the fake lock if the helper is not waiting on it
         L(@"[INJ] helper did not block (done %d kr 0x%x state %x)", a.done, a.kr, m.lo); if (a.done && m.lo == g_Octid) dm_set(0, 0); return -1; }
     // from here on the helper sleeps on the fake lock: whatever happens, the release below must run
-    uint32_t tsid = dm_tsid(&m); uint64_t ks = k64(H + O->i_th_kstack), slot = 0; static uint8_t pg[0x4000]; int e = 0;
-    if (!kp_ok(ks)) { L(@"[INJ] helper kernel stack not found (0x%llx 0x%llx)", H, ks); e = -1; }
+    uint32_t tsid = dm_tsid(&m); uint64_t ks = 0, slot = 0; static uint8_t pg[0x4000]; int e = 0;
+    int kstack_read_error = kr(H + O->i_th_kstack, &ks, sizeof(ks));
+    if (kstack_read_error || !kp_ok(ks)) {
+        uint64_t fields[20] = {0};
+        int fields_read_error = kr(H + 0x80, fields, sizeof(fields));
+        NSMutableString *dump = [NSMutableString string];
+        for (int i = 0; i < 20; i++) [dump appendFormat:@" +%x:%llx", 0x80 + i * 8, fields[i]];
+        L(@"[INJ] helper kernel stack unavailable (thread 0x%llx offset 0x%x read %d value 0x%llx); nearby fields read %d:%@",
+          H, O->i_th_kstack, kstack_read_error, ks, fields_read_error, dump);
+        e = -1;
+    }
     // The frame of the sleeping call lies near the top of the 16 KB stack: read downwards from there, 0x200 bytes at a
     // time, and look after every step (the fake lock is held meanwhile - every read saved shortens that).
     // The frame: the dummy's thread_ro, the mask two words on, the dummy thread and the helper thread at +7 and +8.
