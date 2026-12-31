@@ -370,6 +370,30 @@ int krw_kzero64(uint64_t address) {
     NSRecursiveLock *lock = KRWAPILock();
     [lock lock];
     @try {
+        if (krw_active_backend() == KRWBackendClearSword) {
+            if (!krw_is_ready()) {
+                return KRWAPISetError(KRWStatusNotReady,
+                    @"kzero64 before krw_init");
+            }
+            if ((address & 7) != 0) {
+                return KRWAPISetError(KRWStatusInvalidArgument,
+                    @"kzero64 requires an aligned 8-byte address");
+            }
+            int tagging = 0;
+            size_t size = sizeof tagging;
+            if (sysctlbyname("hw.optional.arm.FEAT_MTE", &tagging, &size,
+                             NULL, 0) != 0 || size != sizeof tagging) {
+                return KRWAPISetError(KRWStatusPrimitiveFailed,
+                    @"could not determine memory-tagging support for ClearSword zero write");
+            }
+            if (tagging) {
+                return KRWAPISetError(KRWStatusPrimitiveFailed,
+                    @"ClearSword has no MTE-safe zero-write carrier");
+            }
+            const uint64_t zero = 0;
+            return krw_kwritebuf(address, &zero, sizeof zero);
+        }
+
         KRWContext *context = KRWAPIContext();
         if (!context.primitiveActive) {
             return KRWAPISetError(KRWStatusNotReady, @"kzero64 before krw_init");
@@ -377,10 +401,6 @@ int krw_kzero64(uint64_t address) {
         if ((address & 7) != 0) {
             return KRWAPISetError(KRWStatusInvalidArgument,
                 @"kzero64 requires an aligned 8-byte address");
-        }
-        if (krw_active_backend() == KRWBackendClearSword) {
-            const uint64_t zero = 0;
-            return krw_kwritebuf(address, &zero, sizeof zero);
         }
         if ([context isStableSocketCarrierActive] ||
             !context->_target.transientZeroWrite) {

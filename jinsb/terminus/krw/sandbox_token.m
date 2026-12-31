@@ -231,19 +231,44 @@ static BOOL FindExtension(SandboxWalk *walk, uint64_t set, const char *path,
     return Fail(walk, @"own container extension not found in the set");
 }
 
-// Clear the extension's path length with the zero carrier only.
+static BOOL WriteLengthZero(SandboxWalk *walk, uint64_t address) {
+    int tagging = 0;
+    size_t size = sizeof tagging;
+    if (sysctlbyname("hw.optional.arm.FEAT_MTE", &tagging, &size, NULL, 0) != 0) {
+        return Fail(walk, @"could not read memory-tagging support: errno %d",
+                    errno);
+    }
+    if (size != sizeof tagging) {
+        return Fail(walk, @"unexpected memory-tagging value size: %lu", size);
+    }
+
+    int status = KRWStatusOK;
+    if (tagging) {
+        if (krw_active_backend() == KRWBackendClearSword) {
+            return Fail(walk, @"ClearSword has no MTE-safe zero-write carrier");
+        }
+        status = krw_kzero64(address);
+    } else {
+        const uint64_t zero = 0;
+        status = krw_kwritebuf(address, &zero, sizeof zero);
+    }
+    if (status != KRWStatusOK) {
+        return Fail(walk, @"length clear failed: %@", krw_last_error());
+    }
+    return YES;
+}
+
+// Clear the extension's path length without touching an adjacent tagged object.
 //
 // The unsigned-max carrier must not be used on this record: it treats
 // target-0x1f0 as an object and reads fields of it, which lands in a
-// neighbouring heap allocation with a different MTE tag and faults. The zero
-// carrier touches exactly the eight target bytes. The original length is
-// therefore never written back; releasing the extension handle afterwards
-// makes the kernel unlink and free the whole record instead.
+// neighbouring heap allocation with a different MTE tag and faults. Use the
+// zero carrier when memory tagging is enabled; otherwise a buffer write is
+// safe. The original length is never written back; releasing the extension
+// handle afterwards makes the kernel unlink and free the whole record instead.
 static BOOL ClearLength(SandboxWalk *walk, uint64_t extension) {
     const uint64_t address = extension + kExtensionLengthOffset;
-    if (krw_kzero64(address) != KRWStatusOK) {
-        return Fail(walk, @"length clear failed: %@", krw_last_error());
-    }
+    if (!WriteLengthZero(walk, address)) return NO;
     // The zero program can finish its store after the load returns (seen as
     // a stale readback on iPhone12,1/24B156), so a non-zero readback is
     // retried after a pause, and the clear is issued once more.
@@ -255,20 +280,7 @@ static BOOL ClearLength(SandboxWalk *walk, uint64_t extension) {
         if (check == 0) return YES;
         usleep(900 * 1000);
         if (attempt != 1) continue;
-        // The native A13 zero carrier completes as a valid program, and its
-        // completion can publish a small parser value into the word it just
-        // cleared (iPhone12,1/24B156: 0x4447). The engine's buffer write has
-        // an exact-zero route for that case. It is only safe here without
-        // memory tagging, for the reason given above.
-        int tagging = 0;
-        size_t size = sizeof tagging;
-        sysctlbyname("hw.optional.arm.FEAT_MTE", &tagging, &size, NULL, 0);
-        const uint64_t zero = 0;
-        int status = tagging ? krw_kzero64(address) :
-            krw_kwritebuf(address, &zero, sizeof zero);
-        if (status != KRWStatusOK) {
-            return Fail(walk, @"length clear failed: %@", krw_last_error());
-        }
+        if (!WriteLengthZero(walk, address)) return NO;
     }
     return Fail(walk, @"length readback 0x%llx after clear", check);
 }
