@@ -352,8 +352,18 @@ int clearsword_run(void) {
     // This is not part of the original exploit
     uint64_t self_proc = find_self_proc();
     LOG("self_proc: %#llx", self_proc);
+    if (!self_proc) {
+        LOG_ERR("current-process layout is invalid for this device/build");
+        ret = -1;
+        goto cleanup;
+    }
     uint64_t self_task = task_from_proc(self_proc);
     LOG("self_task: %#llx", self_task);
+    if (!self_task) {
+        LOG_ERR("current-task layout is invalid for this device/build");
+        ret = -1;
+        goto cleanup;
+    }
     uint64_t self_pmap = pmap_from_task(self_task);
     LOG("self_pmap: %#llx", self_pmap);
 

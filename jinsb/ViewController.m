@@ -46,6 +46,10 @@ void app_log(const char *line) {
             strstr(line, "[CS] start_pcb_id:") ||
             strstr(line, "[CS] end_pcb_id:") ||
             strstr(line, "[CS] looking in search mapping:") ||
+            strstr(line, "[CS] Time taken for KRW:") ||
+            strstr(line, "[CS] self_proc:") ||
+            strstr(line, "[CS] self_task:") ||
+            strstr(line, "[CS] self_pmap:") ||
             strstr(line, "[CS] kernel_base:") ||
             strstr(line, "[CS] kernel_slide:");
         if (durable) fcntl(fileno(gLogFile), F_FULLFSYNC);

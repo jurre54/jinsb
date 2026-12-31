@@ -1,6 +1,8 @@
 #include "clearsword_utils.h"
 
+#include <errno.h>
 #include <fcntl.h>
+#include <mach/machine.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -54,6 +56,27 @@ void hexdump(const void* data, size_t size) {
     }
 }
 
+static int ios18_1_to_18_3_thread_t_ro_offset(uint64_t* offset) {
+    uint32_t cpu_family = 0;
+    size_t cpu_family_size = sizeof(cpu_family);
+    if (sysctlbyname("hw.cpufamily", &cpu_family, &cpu_family_size, NULL, 0) != 0) {
+        LOG_ERR("failed to read hw.cpufamily: %d", errno);
+        return -1;
+    }
+    if (cpu_family_size != sizeof(cpu_family)) {
+        LOG_ERR("unexpected hw.cpufamily size: %lu", cpu_family_size);
+        return -1;
+    }
+
+    if (cpu_family == CPUFAMILY_ARM_LIGHTNING_THUNDER ||
+        cpu_family == CPUFAMILY_ARM_FIRESTORM_ICESTORM) {
+        *offset = 0x380;
+    }
+
+    LOG("hw.cpufamily: %#x, thread_t_ro: %#llx", cpu_family, *offset);
+    return 0;
+}
+
 // thanks wh1te4ver for offsets
 int offsets_init(void) {
     char version[32] = {};
@@ -101,6 +124,12 @@ int offsets_init(void) {
         g_offsets.socket_so_background_thread = 0x288;  // TODO: check
         g_offsets.thread_t_ro = 0x358;                  // TODO: this changes a lot and with different devices
         g_offsets.thread_ro_proc = 0x10;
+    }
+
+    if (g_offsets.ios_major_version == 18 && g_offsets.ios_minor_version >= 1 &&
+        g_offsets.ios_minor_version <= 3 &&
+        ios18_1_to_18_3_thread_t_ro_offset(&g_offsets.thread_t_ro) != 0) {
+        return -1;
     }
     return 0;
 }
