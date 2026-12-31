@@ -634,8 +634,20 @@ static int bootstrap_main(void) {
     // target mode: the target sleeps in the background (suspended: AST_APC, 0x20, is pending on its threads) and the main
     // thread is the one sure to run when the app is opened again
     const uint32_t apc = g_target ? 0x60 : 0;        // seen on every sleeping thread of a suspended app: 0x60
-    for (int i = g_target ? 0 : 1; i < nth; i++) { const uint8_t *m = tw[i] + (O->i_th_mutex - LO), *info = tw[i] + 0x20; static const uint8_t z[24];
-        usable[i] = !memcmp(info, z, 24) && !(*(uint32_t *)(m - 4) & ~apc) && !*(uint32_t *)(m + 4) && !*(uint64_t *)(m + 8) && (*(uint32_t *)m >> 24) == 0x22 ? 2 : 0; nus += usable[i] != 0; }
+    for (int i = g_target ? 0 : 1; i < nth; i++) {
+        const uint8_t *m = tw[i] + (O->i_th_mutex - LO), *info = tw[i] + 0x20;
+        static const uint8_t z[24];
+        int info_clear = g_lara_ios18_1 ? !*(uint64_t *)info : !memcmp(info, z, 24);
+        uint32_t ast = *(uint32_t *)(m - 4), state = *(uint32_t *)m, owner = *(uint32_t *)(m + 4);
+        uint64_t wait = *(uint64_t *)(m + 8);
+        int mutex_clean = !(ast & ~apc) && !owner && !wait && (state >> 24) == 0x22;
+        usable[i] = info_clear && mutex_clean ? 2 : 0;
+        nus += usable[i] != 0;
+        if (!g_target && !usable[i]) {
+            L(@"[INJ] SpringBoard thread %d rejected: guard %d (0x%llx), AST 0x%x, state 0x%x, mutex owner 0x%x/0x%llx",
+              i, info_clear, *(uint64_t *)info, ast, state, owner, wait);
+        }
+    }
     if (g_target) for (int i = 0; i < nth; i++) { const uint8_t *m = tw[i] + (O->i_th_mutex - LO), *info = tw[i] + 0x20; NSMutableString *h = [NSMutableString string];
         for (int j = -12; j < 16; j++) [h appendFormat:@"%02x%s", m[j], (j & 3) == 3 ? " " : ""];
         L(@"[INJ]   thread %d 0x%llx usable %d: exc info %016llx %016llx %016llx; mutex-12.. %@", i, ths[i], usable[i], *(uint64_t *)info, *(uint64_t *)(info + 8), *(uint64_t *)(info + 16), h); }
