@@ -367,7 +367,7 @@ int inject_bootstrap(void) { int r = -1; pthread_t t; if (pthread_create(&t, NUL
 // Nine fields have had the same value on every 27.0 kernel looked at (7 kernels, A13 ... M5) and are checked by the
 // reads of the bootstrap before anything is written (see INJECT_OFFSETS.md): they are defaults here. The fields of
 // struct thread behind machine.jop_pid move from chip to chip (0x408 ... 0x428 for t_tro), together:
-//     mutex = t_tro + 0x20, mach_exc_info = t_tro - 0x60, ctid = t_tro + 0xd8 (0xd0 on A13; thread_id is the word before it).
+//     mutex = t_tro + 0x20, mach_exc_info = t_tro - 0x60, ctid = t_tro + 0xd8 (0xd0 on A13; 0xb0 on iOS 18.1 A14).
 // So: read this app's newest kernel thread (0x600 bytes; the thread zone element is >= 0x780 everywhere), find one of
 // this app's own thread ids in it, and check the four neighbours that can be checked:
 //     list link before t_tro ends at the task's queue head, *t_tro points back to the thread, the state byte before
@@ -378,7 +378,8 @@ static int inj_discover(void) {
     enum { TW = 0x600, KW = 0x680 }; static uint8_t tb[TW], kb[KW]; uint64_t q[3], tids[64]; int ntid = 0;
     uint32_t taskBytes = KW;
     NSOperatingSystemVersion version = NSProcessInfo.processInfo.operatingSystemVersion;
-    if (version.majorVersion == 18 && version.minorVersion == 1) {
+    BOOL ios18_1 = version.majorVersion == 18 && version.minorVersion == 1;
+    if (ios18_1) {
         // proc_task is 0xd88 bytes on this kernel; the task starts at proc+0x740.
         // Keep the final read at task+0x640 to its eight-byte remainder.
         taskBytes = 0x648;
@@ -412,7 +413,10 @@ static int inj_discover(void) {
         if (!ntro++) tro = o;
     }
     CHECK(ntro == 1, "offsets: t_tro found %d times below ctid (0x%x)", ntro, ctid);
-    CHECK(ctid - tro == 0xd8 || ctid - tro == 0xd0, "offsets: ctid (0x%x) and t_tro (0x%x) are 0x%x apart, a distance not seen before", ctid, tro, ctid - tro);
+    uint32_t ctidDistance = ctid - tro;
+    CHECK(ctidDistance == 0xd8 || ctidDistance == 0xd0 ||
+          (ios18_1 && ctidDistance == 0xb0),
+          "offsets: ctid (0x%x) and t_tro (0x%x) are 0x%x apart, a distance not seen before", ctid, tro, ctidDistance);
     uint32_t mtx = tro + 0x20, exc = tro - 0x60; uint64_t lk[2], trop, e3[3]; memcpy(lk, tb + tro - 0x10, 16); memcpy(&trop, tb + tro, 8); memcpy(e3, tb + exc, 24);
     CHECK(((lk[1] ^ head) << 8) == 0, "offsets: list link before t_tro (0x%x) is 0x%llx / 0x%llx, queue head 0x%llx", tro, lk[0], lk[1], head);
     CHECK((*(uint32_t *)(tb + mtx - 8) >> 24) == 0x07, "offsets: state word before the mutex (0x%x) is 0x%08x", mtx, *(uint32_t *)(tb + mtx - 8));
