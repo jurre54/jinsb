@@ -55,7 +55,10 @@ uint64_t spray_socket(void) {
     // create socket icmpv6
     int fd = socket(AF_INET6, SOCK_DGRAM, IPPROTO_ICMPV6);
     if (fd < 0) {
-        LOG_ERR("socket create failed");
+        int socket_error = errno;
+        pthread_set_qos_class_self_np(QOS_CLASS_USER_INITIATED, 0);
+        LOG_ERR("socket create failed: %s (%d)", strerror(socket_error),
+                socket_error);
         return UINT64_MAX;
     }
     // reset thread qos
