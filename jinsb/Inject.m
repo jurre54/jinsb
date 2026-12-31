@@ -376,6 +376,14 @@ static int inj_discover(void) {
     inj_offsets_t d = g_off;
     d.i_task_threads = 0x50; d.i_task_space = 0x310; d.i_space_table = 0x48; d.i_port_receiver = 0x48; d.i_th_options = 0xC8; d.i_th_kstack = 0xF0; d.i_th_jop = 0x1D8; d.i_tro_actions = 0x30; d.i_proc_name = 0x56D;
     enum { TW = 0x600, KW = 0x680 }; static uint8_t tb[TW], kb[KW]; uint64_t q[3], tids[64]; int ntid = 0;
+    uint32_t taskBytes = KW;
+    NSOperatingSystemVersion version = NSProcessInfo.processInfo.operatingSystemVersion;
+    if (version.majorVersion == 18 && version.minorVersion == 1) {
+        // proc_task is 0xd88 bytes on this kernel; the task starts at proc+0x740.
+        // Keep the final read at task+0x640 to its eight-byte remainder.
+        taskBytes = 0x648;
+        L(@"[INJ] iOS 18.1 task scan bounded to 0x%x bytes", taskBytes);
+    }
     uint64_t head = g_task + d.i_task_threads, th = 0; int X = -1, nx = 0;
     // The thread read is the FIRST of the task's queue: the main thread, which is never freed.
     for (int attempt = 0; attempt < 6 && nx != 1; attempt++) {
@@ -392,7 +400,7 @@ static int inj_discover(void) {
     if (nx != 1) { NSMutableString *m = [NSMutableString string]; for (int o = 0x300; o + 8 <= TW; o += 8) { uint64_t v; memcpy(&v, tb + o, 8); if (v > 0x100 && v < 0x4000000) [m appendFormat:@" %x:%llx", o, v]; }
         L(@"[INJ] offsets: %d own thread ids (first 0x%llx); small words in the thread:%@", ntid, ntid ? tids[0] : 0, m); }
     CHECK(nx == 1, "offsets: thread id found %d times in the first thread", nx);
-    if (kr(g_task, kb, KW)) return -1;
+    if (kr(g_task, kb, taskBytes)) return -1;
     // t_tro is looked for, not computed from ctid: the distance between the two is 0xd8 on most kernels and 0xd0 on
     // A13 (t_tro 0x408 there). It is the one word that follows a list link ending at the task's queue head and
     // points to a thread_ro whose first word points back to this thread.
@@ -414,7 +422,7 @@ static int inj_discover(void) {
     int jop = -1, nj = 0;
     for (int pass = 0; pass < 2 && jop < 0; pass++) for (int o = pass ? 0x100 : (int)d.i_th_jop; o <= (pass ? 0x300 : (int)d.i_th_jop); o += 8) {
         uint64_t t3[3]; memcpy(t3, tb + o - 16, 24); if (!t3[1] || !t3[2] || t3[1] == t3[2]) continue; int hit = 0;
-        for (int k = 0; k + 16 <= KW && !hit; k += 8) hit = !memcmp(kb + k, &t3[1], 16);
+        for (int k = 0; k + 16 <= taskBytes && !hit; k += 8) hit = !memcmp(kb + k, &t3[1], 16);
         if (hit) { if (jop < 0) jop = o; nj++; } }
     if (!(jop >= 0 && nj == 1)) { uint64_t t3[3]; memcpy(t3, tb + d.i_th_jop - 16, 24); L(@"[INJ] offsets: words at the usual jop_pid place: %016llx %016llx %016llx", t3[0], t3[1], t3[2]); }
     CHECK(jop >= 0 && nj == 1, "offsets: jop_pid not identified (%d candidates)", nj);
